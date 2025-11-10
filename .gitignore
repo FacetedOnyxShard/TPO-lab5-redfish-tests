@@ -1,0 +1,12 @@
+my-venv/
+
+*.deb
+
+__pycache__/
+.pytest_cache/
+
+.env
+*.env
+
+*.docx
+*.pdf
