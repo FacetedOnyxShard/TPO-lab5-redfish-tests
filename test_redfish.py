@@ -4,6 +4,7 @@ import os
 from dotenv import load_dotenv
 import json
 import pytest
+import time
 
 load_dotenv()
 
@@ -57,13 +58,17 @@ class TestOpenBmcRedfishAPI:
     assert "Status" in data
     assert "PowerState" in data
 
-  # def test_poweronoff(self, redfish_session):
-  #   response = redfish_session.post(
-  #     self.POWER_URL,
-  #     json = {"ResetType":"On"},
-  #     verify = False,
-  #   )
+  def test_poweronoff(self, redfish_session):
+    response = redfish_session.post(
+      self.POWER_URL,
+      json = {"ResetType":"On"},
+    )
 
-  #   assert response.status_code == 202, "Статус код не 202"
+    assert response.status_code in [200,202, 204], "Статус код не 200"
 
-  #   assert response.get("PowerState") == "On"
+    response = redfish_session.get(self.SYSTEM_URL)
+    data = response.json()
+
+    assert response.status_code in [200, 201, 202, 204], "Не удалось получить информацию о системе"
+    assert "PowerState" in system_res, "Отсутствует поле PowerState в ответе"
+    assert system_res["PowerState"] == "On",  f"Ожидался статус 'On', получен '{system_data['PowerState']}'"
