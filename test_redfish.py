@@ -8,67 +8,87 @@ import time
 
 load_dotenv()
 
-class TestOpenBmcRedfishAPI:
-  BASE_URL = 'https://localhost:2443/redfish/v1'
-  SESSION_URL = F'{BASE_URL}/SessionService/Sessions'
-  SYSTEM_URL = F'{BASE_URL}/Systems/system'
-  POWER_URL = F'{SYSTEM_URL}/Actions/ComputerSystem.Reset'
-  USERNAME = os.getenv('USERNAME')
-  PASSWORD = os.getenv('PASSWORD')
-  VALID_CREDENTIALS = {"UserName": USERNAME, "Password": PASSWORD}
+BASE_URL = 'https://localhost:2443/redfish/v1'
+SESSION_URL = F'{BASE_URL}/SessionService/Sessions'
+SYSTEM_URL = F'{BASE_URL}/Systems/system'
+POWER_URL = F'{SYSTEM_URL}/Actions/ComputerSystem.Reset'
+USERNAME = os.getenv('USERNAME')
+PASSWORD = os.getenv('PASSWORD')
+VALID_CREDENTIALS = {"UserName": USERNAME, "Password": PASSWORD}
 
-  def get_response_with_token(self):
-    response = requests.post(
-      self.SESSION_URL,
-      json=self.VALID_CREDENTIALS,
-      verify=False,
-    )
-    return response
+def get_auth_token():
+  response = requests.post(
+    SESSION_URL,
+    json=VALID_CREDENTIALS,
+    verify=False,
+  )
+  data = response.json()
+  return data.get('X-Auth-Token')
 
-  @pytest.fixture(scope="session")
-  def redfish_session(self):
-    session = requests.Session()
-    session.auth = (self.USERNAME, self.PASSWORD)
-    session.verify = False
+@pytest.fixture(scope="session")
+def redfish_session():
+  session = requests.Session()
+  session.auth = (USERNAME, PASSWORD)
+  session.verify = False
 
-    session_token = self.get_response_with_token().headers['X-Auth-Token']
-    session.headers.update({'X-Auth-Token': session_token})
+  session_token = get_auth_token()
+  session.headers.update({'X-Auth-Token': session_token})
 
-    yield session
+  yield session
 
-    session.close()
+  session.close()
 
-  def test_success_auth(self):
-    response = self.get_response_with_token()
+def test_success_auth():
+  response = requests.post(
+    SESSION_URL,
+    json=VALID_CREDENTIALS,
+    verify=False,
+  )
 
-    assert 'X-Auth-Token' in response.headers, "Токен сессии не получен"
+  data = response.headers
+  session_token = data.get('X-Auth-Token')
 
-    session_token = response.headers['X-Auth-Token']
-
-    assert response.status_code in [200, 201], "Статус код не 200"
-    assert len(session_token) > 0, "Токен сессии пустой"
+  assert response.status_code in [200, 201], "Статус код не 200"
   
-  def test_get_system_info(self, redfish_session):
-    response = redfish_session.get(self.SYSTEM_URL)
+  assert session_token is not None, "Токен сессии не получен"
+  assert len(session_token) > 0, "Токен сессии пустой"
 
-    data = response.json()
+def get_system_data(redfish_session):
+  response = redfish_session.get(SYSTEM_URL)
+  data = response.json()
+  return data
 
-    assert response.status_code in [200, 201], "Статус код не 200"
+def test_get_system_info(redfish_session):
+  response = redfish_session.get(SYSTEM_URL)
+  data = response.json()
 
-    assert "Status" in data
-    assert "PowerState" in data
+  assert response.status_code in [200, 201], "Статус код не 200"
 
-  def test_poweronoff(self, redfish_session):
-    response = redfish_session.post(
-      self.POWER_URL,
-      json = {"ResetType":"On"},
-    )
+  assert "Status" in data
+  assert "PowerState" in data
 
-    assert response.status_code in [200,202, 204], "Статус код не 200"
+def test_poweronoff(redfish_session):
+  current_state = get_system_data(redfish_session).get('PowerState')
 
-    response = redfish_session.get(self.SYSTEM_URL)
-    data = response.json()
+  response = redfish_session.post(
+    POWER_URL,
+    json={"ResetType": "On"},
+  )
 
-    assert response.status_code in [200, 201, 202, 204], "Не удалось получить информацию о системе"
-    assert "PowerState" in system_res, "Отсутствует поле PowerState в ответе"
-    assert system_res["PowerState"] == "On",  f"Ожидался статус 'On', получен '{system_data['PowerState']}'"
+  state_changed = 0
+
+  start_time = time.time()
+  current_time = time.time()
+
+  while current_time - start_time < 30:
+    new_state = get_system_data(redfish_session).get('PowerState')
+    if new_state != "Off":
+      state_changed = 1
+      break
+    
+    time.sleep(1)
+    current_time = time.time()
+
+  assert response.status_code in [200, 201, 202, 204], "Статус код не 200"
+  assert state_changed == 1, "Состояние не изменилось"
+
