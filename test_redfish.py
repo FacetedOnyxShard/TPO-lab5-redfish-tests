@@ -136,3 +136,87 @@ def test_poweronoff(redfish_session):
   assert response.status_code in [200, 201, 202, 204], "Статус код не 200"
   assert state_changed == 1, "Состояние не изменилось"
   logger.info("Тест включения сервера прошел успешно")
+
+
+def test_cpu_temperatures_normal(redfish_session):
+  """Тест, что температуры CPU в норме"""
+  url = f"{BASE_URL}/Chassis/1/Thermal"
+  response = redfish_session.get(url,verify=False)
+  
+  assert response.status_code == 200, "Не удалось подключиться к Redfish"
+  
+  data = response.json()
+  cpu_temps = []
+  
+  for sensor in data.get('Temperatures', []):
+    if 'cpu' in sensor.get('Name', '').lower():
+      temp = sensor.get('ReadingCelsius')
+      if temp is not None:
+        cpu_temps.append(temp)
+  
+  assert cpu_temps, "Не найдены датчики CPU"
+  
+  for temp in cpu_temps:
+    assert temp < 80, f"Температура CPU {temp}°C превышает норму"
+
+def get_redfish_cpu_temps(redfish_session):
+  """Получить температуры CPU из Redfish"""
+  url = f"{BASE_URL}/Chassis/1/Thermal"
+  response = redfish_session.get(url, verify=False)
+  
+  if response.status_code != 200:
+    return {}
+      
+  data = response.json()
+  temps = {}
+  
+  for sensor in data.get('Temperatures', []):
+    name = sensor.get('Name', '')
+    temp = sensor.get('ReadingCelsius')
+    if temp is not None and 'cpu' in name.lower():
+      temps[name] = temp
+          
+  return temps
+
+def get_ipmi_cpu_temps():
+  """Получить температуры CPU из IPMI"""
+  try:
+    result = subprocess.run(
+      ['ipmitool', 'sensor', 'list'], 
+      capture_output=True, text=True, timeout=10
+    )
+    
+    temps = {}
+    for line in result.stdout.split('\n'):
+      if 'CPU' in line and 'degrees C' in line:
+        parts = line.split('|')
+        if len(parts) >= 2:
+          name = parts[0].strip()
+          temp_str = parts[1].strip()
+          # Ищем число в строке
+          for word in temp_str.split():
+            try:
+              temp = float(word)
+              temps[name] = temp
+              break
+            except ValueError:
+              continue
+    return temps
+  except:
+    return {}
+
+def test_redfish_ipmi_temperature_match(redfish_session):
+  """Тест, что температуры в Redfish и IPMI совпадают"""
+  
+  redfish_temps = get_redfish_cpu_temps(redfish_session)
+  ipmi_temps = get_ipmi_cpu_temps()
+  
+  assert redfish_temps, "Нет данных из Redfish"
+  assert ipmi_temps, "Нет данных из IPMI"
+  
+  for name, redfish_temp in redfish_temps.items():
+    for ipmi_name, ipmi_temp in ipmi_temps.items():
+      if any(keyword in ipmi_name for keyword in ['CPU', 'Proc']):
+        diff = abs(redfish_temp - ipmi_temp)
+        assert diff <= 5, f"Большое расхождение: Redfish {redfish_temp}°C vs IPMI {ipmi_temp}°C"
+
